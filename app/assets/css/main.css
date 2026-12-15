@@ -1,0 +1,141 @@
+@import 'tailwindcss';
+
+/* Design system — docs/05-panduan-ui.md. Tema gelap saja. */
+@theme {
+  --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+
+  --color-bg: #0e0e12;
+  --color-surface: #17171d;
+  --color-surface-2: #202028;
+  --color-surface-3: #2a2a34;
+  --color-border: rgb(255 255 255 / 0.06);
+  --color-border-strong: rgb(255 255 255 / 0.12);
+  --color-text: #f4f4f6;
+  --color-muted: #9a9aa6; /* sedikit lebih terang dari #8B8B96 agar kontras ≥ 4.5:1 di atas surface */
+  --color-primary: #5b4be8;
+  --color-primary-soft: #8b7cf6;
+  --color-primary-deep: #3a2fb0;
+  --color-success: #7ee8a2;
+  --color-danger: #f0707a;
+  --color-warning: #f5c26b;
+
+  --radius-4xl: 2rem;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    -webkit-tap-highlight-color: transparent;
+    text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-bg text-text font-sans antialiased;
+    min-height: 100dvh;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-primary-soft);
+    outline-offset: 2px;
+  }
+  input,
+  select,
+  textarea,
+  button {
+    font: inherit;
+    color: inherit;
+  }
+  /* Ikon kalender bawaan input date agar terlihat di tema gelap */
+  input[type='date']::-webkit-calendar-picker-indicator,
+  input[type='month']::-webkit-calendar-picker-indicator {
+    filter: invert(0.8);
+    cursor: pointer;
+  }
+  ::selection {
+    background: rgb(91 75 232 / 0.45);
+  }
+}
+
+@layer components {
+  .kartu {
+    @apply bg-surface rounded-3xl border border-border p-5 lg:p-6;
+  }
+  /* Kartu sorotan: gradien surface → ungu tua. Maksimal satu per layar. */
+  .kartu-sorot {
+    @apply rounded-3xl border border-border p-5 lg:p-6;
+    background: linear-gradient(180deg, #17171d 0%, #3a2fb0 100%);
+  }
+  .label {
+    @apply text-[13px] text-muted;
+  }
+  .nominal {
+    @apply font-semibold tabular-nums tracking-tight;
+  }
+  .input {
+    @apply bg-surface-2 border border-border rounded-2xl w-full min-h-[52px] px-4 text-base outline-none transition-colors placeholder:text-muted/70 focus:border-primary-soft focus:ring-2 focus:ring-primary/30;
+  }
+  .btn,
+  .btn-primer,
+  .btn-sekunder,
+  .btn-bahaya {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl min-h-[48px] px-5 font-semibold transition-[background-color,opacity,transform] active:scale-[0.98] disabled:opacity-45 disabled:pointer-events-none select-none;
+  }
+  .btn-primer {
+    @apply bg-primary text-white hover:bg-[#6a5bf0];
+  }
+  .btn-sekunder {
+    @apply bg-surface-2 border border-border text-text hover:bg-surface-3;
+  }
+  .btn-bahaya {
+    @apply bg-danger/15 text-danger hover:bg-danger/25;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums;
+  }
+  .ikon-bulat {
+    @apply inline-flex items-center justify-center size-9 shrink-0 rounded-full bg-surface-2 text-text;
+  }
+  /* Pola arsir diagonal halus (area bawah grafik & track bar) */
+  .arsir {
+    background-image: repeating-linear-gradient(
+      135deg,
+      rgb(255 255 255 / 0.05) 0 1px,
+      transparent 1px 7px
+    );
+  }
+}
+
+@utility pb-aman {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@utility pt-aman {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Transisi halaman/modal sederhana */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.18s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+.naik-enter-active,
+.naik-leave-active {
+  transition:
+    transform 0.22s ease,
+    opacity 0.22s ease;
+}
+.naik-enter-from,
+.naik-leave-to {
+  transform: translateY(24px);
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
