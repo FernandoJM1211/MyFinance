@@ -81,19 +81,11 @@ async function kirimPw() {
   }
 }
 
-async function kunci() {
-  try {
-    await api('/api/auth/kunci', { method: 'POST' })
-  } finally {
-    auth.setStatus('terkunci')
-    await navigateTo('/pin')
-  }
-}
+const sesiKu = useSesi()
+const kunci = () => sesiKu.kunci()
 async function logout() {
   if (!(await konfirmasi({ judul: 'Keluar dari MyFinance?', pesan: 'Kamu perlu masuk lagi dengan email & password.', teksYa: 'Keluar', bahaya: true }))) return
-  await $fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined)
-  auth.setStatus('anonim')
-  await navigateTo('/login')
+  await sesiKu.logout()
 }
 
 function hanyaAngka(e: Event): string {

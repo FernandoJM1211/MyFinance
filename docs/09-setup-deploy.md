@@ -72,8 +72,9 @@ Tanpa kedua variabel ini, di development isi email ditampilkan di terminal; di p
 
 | Masalah | Langkah |
 | --- | --- |
-| Lupa password & tidak bisa akses email | Kosongkan isi sheet `keamanan` (sisakan header), set `NUXT_SETUP_TOKEN`, redeploy, buka `/setup`. Transaksi aman |
-| Lupa PIN | Kosongkan nilai `pin_hash` di sheet `keamanan` → login dengan password → diarahkan ke `/atur-pin` untuk membuat PIN baru |
+| Lupa password & tidak bisa akses email | Kosongkan isi sheet `keamanan` (sisakan header), set `NUXT_SETUP_TOKEN` (**minimal 24 karakter acak**, mis. hasil `openssl rand -base64 24`), redeploy, buka `/setup`, lalu hapus lagi tokennya. Transaksi aman |
+| Lupa PIN | Kosongkan nilai `pin_hash` **dan naikkan angka `session_version`** (tambah 1) di sheet `keamanan` → login dengan password → `/atur-pin` (minta password lagi) untuk membuat PIN baru |
+| PIN terkunci terlalu lama | Tunggu, atau kosongkan `pin_terkunci_sampai` di sheet `keamanan` (hanya bila yakin kamu sendiri yang salah) |
 | Curiga sesi dicuri | Ganti password (semua perangkat lain keluar), atau naikkan angka `session_version` di sheet |
 | Email reset tidak datang | Cek folder Spam; cek log server `[email] Gagal mengirim` — biasanya App Password salah/dicabut atau verifikasi 2 langkah mati |
 | Error "Gagal mengakses Google Sheets" | Cek log Vercel: biasanya spreadsheet belum di-share ke service account, ID salah, atau private key terpotong |

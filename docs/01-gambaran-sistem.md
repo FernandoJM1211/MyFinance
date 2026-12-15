@@ -65,11 +65,13 @@ Status sesi yang dipakai di kode (`StatusAuth`): `anonim` · `atur-pin` · `terk
 | Login password berhasil | Sesi baru 7 hari (absolut, tidak diperpanjang), status masih terkunci → PIN |
 | Request API / interaksi pengguna | Batas kunci digeser 15 menit ke depan |
 | Klik "Kunci sekarang" | Status terkunci → `/pin` (sesi tetap) |
-| 5x PIN salah | `session_version` naik → semua perangkat keluar |
+| Membuat PIN pertama (`/atur-pin`) | Wajib memasukkan password akun lagi (K-26) |
+| 5x PIN salah (global, atau 5x dari satu sesi) | `session_version` naik → semua perangkat keluar + PIN terkunci 15 menit (berlipat, maks. 24 jam), tetap berlaku walau login ulang |
 | 5x password salah | Login terkunci 15 menit (berlipat ganda tiap penguncian berikutnya, maks. 24 jam) |
 | Ganti password | `session_version` naik; perangkat ini tetap masuk, perangkat lain keluar |
 | Reset password via email | `session_version` naik; semua perangkat keluar |
-| Logout | Cookie perangkat ini dihapus |
+| Logout | Sesi perangkat ini dicabut di server (salinan cookie ikut mati) lalu cookie dihapus; perangkat lain tetap masuk |
+| Request dari situs lain (Sec-Fetch-Site ≠ same-origin) | Tidak dihitung sebagai aktivitas → tidak menggeser kunci otomatis |
 
 ## Istilah
 

@@ -30,7 +30,9 @@ export default defineHandler(async (event) => {
 - Import helper HTTP dari `nuxt/server` (API Nuxt 4.6+), bukan dari `h3`.
 - Proteksi otomatis oleh `server/middleware/02.auth.ts`. Konteks sesi: `konteksAuth(event)`.
 - Endpoint yang cukup "sudah login" tanpa PIN → tambahkan ke `PUBLIK` lalu panggil `wajibLogin(event)` sendiri.
-- Perubahan counter/keamanan → `ubahKeamanan(k => ({ perubahan, hasil }))` (baca-ubah-tulis atomik).
+- Perubahan nilai keamanan → `ubahKeamanan(k => ({ perubahan, hasil }))` (atomik **per instance saja**).
+- **Batas percobaan** (apa pun yang bisa ditebak) → `catatPercobaan()` DULU, lalu hitung dengan `daftarPercobaan()`,
+  baru periksa tebakannya (K-26). Jangan memakai counter baca-ubah-tulis: antar-instance serverless bisa saling timpa.
 - Bandingkan token/email/hash dengan `samaAman()` (constant-time).
 - Error ke browser generik; detail hanya `console.error` di server, **tanpa** password/PIN/token/kredensial.
 - Sheet baru → tambahkan ke `siapkanSheet()` dan dokumentasikan di docs/04.
@@ -62,5 +64,7 @@ export default defineHandler(async (event) => {
 | `.env` di `.gitignore`, `.env.example` tanpa nilai | ✅ | |
 | `npm audit` bebas kerentanan tinggi | ✅ | 0 high; 9 moderate di tool build Nuxt (minimatch/archiver), tidak ada di runtime (K-20) |
 | Cookie `HttpOnly; Secure; SameSite=Lax`, maks. 7 hari | ✅ | Diuji di build produksi |
-| Rate limit login (5x → 15 menit, berlipat) & PIN (5x → keluar) | ✅ | Counter di sheet `keamanan` |
-| Rate limit reset password (3/jam) | ✅ | K-10 |
+| Rate limit login (5x → 15 menit, berlipat) & PIN (5x → keluar + kunci berlipat) | ✅ | Log *append-only* di sheet `percobaan`, aman untuk permintaan paralel (K-26, diuji) |
+| Rate limit reset password (3/jam) & token setup (10/jam, min. 24 karakter di produksi) | ✅ | K-10, K-26 |
+| Logout mencabut sesi di server; membuat PIN wajib password | ✅ | K-26 (diuji) |
+| Audit keamanan (skill Cloudflare security-audit) | ✅ | 15 Des 2026 — laporan di `docs/audit/2026-12-15/`, semua temuan ditindaklanjuti (K-26) |

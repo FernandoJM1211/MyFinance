@@ -35,18 +35,37 @@ Satu spreadsheet, 3 sheet (tab). Baris 1 = header. Sheet & header dibuat otomati
 | `email` | Email pemilik (huruf kecil) |
 | `password_hash` | Hash scrypt (format PHC dari nuxt-auth-utils) |
 | `pin_hash` | Hash scrypt PIN 6 digit |
-| `session_version` | Integer; dinaikkan untuk mengeluarkan semua sesi |
-| `login_gagal` | Gagal login berturut-turut (reset saat berhasil / saat terkunci) |
+| `session_version` | Integer; dinaikkan untuk mengeluarkan semua sesi. Setup mengisinya dengan waktu (epoch ms) agar unik (K-26) |
+| `login_hitung_sejak` | epoch ms — percobaan login di sheet `percobaan` sebelum waktu ini tidak dihitung (diperbarui saat login berhasil / saat terkunci) |
 | `login_terkunci_sampai` | ISO UTC / kosong |
-| `login_penguncian` | **Tambahan (K-09):** berapa kali sudah terkunci berturut-turut (untuk durasi berlipat) |
-| `pin_gagal` | Gagal PIN berturut-turut |
+| `login_penguncian` | Berapa kali login sudah terkunci berturut-turut (durasi berlipat, K-09) |
+| `pin_hitung_sejak` | epoch ms — sama seperti di atas untuk PIN (global) |
+| `pin_terkunci_sampai` | ISO UTC / kosong — PIN tidak bisa dicoba sampai waktu ini, walau login ulang (K-26) |
+| `pin_penguncian` | Berapa kali PIN sudah terkunci berturut-turut (durasi berlipat; reset saat PIN benar) |
 | `reset_token_hash` | SHA-256 hex dari token reset / kosong |
 | `reset_token_kedaluwarsa` | ISO UTC / kosong |
-| `reset_permintaan_jumlah` | **Tambahan (K-09):** jumlah email reset dalam jendela 1 jam |
-| `reset_permintaan_mulai` | **Tambahan (K-09):** awal jendela 1 jam (ISO UTC) |
+| `sesi_dicabut` | JSON `{sid: kedaluwarsa_epoch_ms}` — sesi yang sudah logout; entri lewat kedaluwarsa dibuang otomatis |
+
+Kunci lama `login_gagal`, `pin_gagal`, `reset_permintaan_jumlah`, `reset_permintaan_mulai` (sebelum K-26) tidak
+dipakai lagi; boleh dihapus barisnya atau dibiarkan.
+
+## Sheet `percobaan` (log percobaan, **hanya server**) — K-26
+
+| Kolom | Isi |
+| --- | --- |
+| `waktu` | epoch ms |
+| `jenis` | `login` · `pin` · `reset` · `setup` |
+| `kunci` | Untuk `pin`: id sesi (`sid`); lainnya kosong |
+
+Setiap percobaan login/PIN/permintaan reset/token setup **ditambahkan sebagai baris baru sebelum diperiksa**.
+Jumlah baris dalam jendela menentukan batas (login & PIN 5, reset 3/jam, setup 10/jam). Karena *append*
+tidak saling menimpa antar-instance serverless, permintaan paralel tidak bisa melewati batas.
+Sheet dibuat otomatis saat pertama dipakai. Baris lama boleh dihapus manual bila sheet terasa besar
+(mis. yang lebih tua dari 30 hari) — jangan hapus baris dari 24 jam terakhir.
 
 **Pemulihan darurat** (lupa password dan email tidak bisa diakses): kosongkan seluruh baris di sheet `keamanan`
-kecuali header, set `NUXT_SETUP_TOKEN` lagi, lalu buka `/setup`. Data transaksi tidak terpengaruh.
+kecuali header, set `NUXT_SETUP_TOKEN` lagi (minimal 24 karakter acak), lalu buka `/setup`. Data transaksi tidak
+terpengaruh. Cookie lama otomatis tidak berlaku karena `session_version` baru unik.
 
 ## Aturan akses data
 

@@ -39,6 +39,7 @@ beserta alasan dan penerapannya, agar alasan di balik aturan tidak hilang.
 | K-23 | [Definisi "aktivitas" untuk kunci otomatis 15 menit](#k-23) | Diambil |
 | K-24 | [Nama aplikasi: MyFinance](#k-24) | Disepakati pemilik |
 | K-25 | [Email lewat Gmail, bukan Resend](#k-25) | Disepakati pemilik |
+| K-26 | [Perbaikan hasil audit keamanan (skill Cloudflare)](#k-26) | Disepakati pemilik |
 
 ---
 
@@ -193,3 +194,34 @@ Pemilik meminta cara yang sama dengan sistem CMSP (Gmail SMTP + App Password). K
 memakai `nodemailer` (`service: 'gmail'`), env `NUXT_GMAIL_USER` + `NUXT_GMAIL_APP_PASSWORD`
 (menggantikan `NUXT_EMAIL_API_KEY`/`NUXT_EMAIL_FROM`). Penerima boleh alamat mana pun. Batas kirim Gmail
 (±500/hari) jauh di atas kebutuhan (maks 3 email reset/jam). — 15 Des 2026
+
+### K-26
+
+**Perbaikan hasil audit keamanan.** Konteks: pemilik meminta audit dengan skill
+`cloudflare/security-audit-skill` (unit review 9 unit + pengecekan kedua + pass lintas unit + cek dependency).
+Hasil: 0 kritis/tinggi, 6 sedang, 8 rendah — laporan lengkap di `docs/audit/2026-12-15/FINAL-REPORT.md`, model
+ancaman di `THREAT-MODEL.md`. Pemilik meminta **semua** diperbaiki. Keputusan & penerapan:
+
+1. **Log percobaan append-only** (sheet `percobaan`): setiap percobaan login/PIN/reset/setup dicatat sebagai baris
+   baru *sebelum* tebakan diperiksa, lalu jumlah baris dalam jendela menentukan batas. Menggantikan counter
+   `login_gagal`/`pin_gagal`/`reset_permintaan_*` yang bisa dilewati dengan permintaan paralel dan saling timpa
+   antar-instance Vercel. Dipilih karena tidak butuh layanan tambahan (alternatif: Upstash Redis).
+2. **PIN**: batas dihitung global *dan* per sesi (`sid`), sehingga PIN benar dari perangkat lain tidak mereset jatah
+   sesi penyerang. Melewati batas → semua sesi keluar + **penguncian PIN berlipat** (15 mnt … 24 jam) yang tetap
+   berlaku walau login ulang (sebelumnya tiap login memberi 5 tebakan baru).
+3. **Membuat PIN pertama wajib password** — sesi lama tidak bisa mengambil alih saat PIN dikosongkan (pemulihan
+   "lupa PIN" di docs/09 kini juga menaikkan `session_version`). Setup mengisi `session_version` dengan epoch ms
+   agar cookie lama tidak hidup lagi setelah pemulihan.
+4. **Logout mencabut sesi di server** (daftar `sesi_dicabut` per `sid`); perangkat lain tetap masuk (pemilik
+   memilih tidak mengeluarkan semua perangkat). Sesi format lama (tanpa `sid`) tidak berlaku → **setelah deploy
+   semua perangkat perlu login ulang sekali**.
+5. **Tautan reset** di produksi hanya dibuat dari `NUXT_APP_URL` (tidak dari header Host); tanpa itu email tidak
+   dikirim dan server mencatat error. **Lupa password** selalu menjawab ≥ 4 detik agar email terdaftar tidak bisa
+   ditebak dari waktu respons. **Reset password** memeriksa token sebelum hashing.
+6. **Token setup** minimal 24 karakter di produksi + maks. 10 percobaan/jam.
+7. **Kunci otomatis** tidak digeser oleh request dari situs lain (`Sec-Fetch-Site` ≠ `same-origin`).
+8. **Browser**: tombol Kunci/Logout hanya mengubah layar setelah server mengonfirmasi (`useSesi`).
+
+Tidak diubah: K-21 (ganti password tanpa counter) — pengecek kedua menilai temuan itu *refuted* karena keputusan ini.
+Sisa yang diterima: salinan cookie yang **masih terbuka** tetap berlaku sampai kunci otomatis 15 menit bila hanya
+"Kunci sekarang" yang ditekan (bukan logout). Diuji: 25 skenario lolos pada build produksi dengan driver lokal. — 15 Des 2026

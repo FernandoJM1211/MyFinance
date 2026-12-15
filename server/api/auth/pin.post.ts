@@ -1,10 +1,10 @@
 // Buka kunci dengan PIN. Hanya bisa setelah login password (sesi valid).
-// 5x salah berturut-turut → session_version naik (semua perangkat keluar) → kembali ke login.
+// Batas percobaan & penguncian ada di server/utils/pin.ts (K-26).
 import { createError, defineHandler } from 'nuxt/server'
 import { z } from 'zod'
-import { BATAS_GAGAL_PIN, errorAuth, geserKunci, wajibLogin } from '../../utils/auth'
+import { errorAuth, geserKunci, wajibLogin } from '../../utils/auth'
 import { bacaBodyValid } from '../../utils/validasi'
-import { verifikasiPin } from '../../utils/pin'
+import { pesanPinGagal, verifikasiPin } from '../../utils/pin'
 
 const skema = z.strictObject({ pin: z.string().max(12) })
 
@@ -13,18 +13,15 @@ export default defineHandler(async (event) => {
   if (ctx.status === 'atur-pin') throw errorAuth(423, 'atur-pin')
   const { pin } = await bacaBodyValid(event, skema)
 
-  const hasil = await verifikasiPin(pin)
-  if (hasil === 'benar') {
+  const hasil = await verifikasiPin(ctx.sesi!, pin)
+  if ('ok' in hasil) {
+    ctx.sesi!.pinSejak = hasil.pinSejak
     const terbukaSampai = await geserKunci(event, ctx, true)
     return { ok: true, terbukaSampai }
   }
-  if (hasil === 'keluar') {
+  if ('keluar' in hasil) {
     await clearUserSession(event)
-    throw createError({
-      status: 401,
-      message: `PIN salah ${BATAS_GAGAL_PIN} kali. Demi keamanan, silakan masuk lagi dengan password.`,
-      data: { kode: 'login' },
-    })
+    throw createError({ status: 401, message: pesanPinGagal(hasil), data: { kode: 'login' } })
   }
-  throw createError({ status: 400, message: `PIN salah. Sisa percobaan: ${hasil.sisa}` })
+  throw createError({ status: 'terkunci' in hasil ? 429 : 400, message: pesanPinGagal(hasil) })
 })

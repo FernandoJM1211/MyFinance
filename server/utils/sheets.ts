@@ -22,6 +22,7 @@ export const SHEET = {
   transaksi: 'transaksi',
   pengaturan: 'pengaturan',
   keamanan: 'keamanan',
+  percobaan: 'percobaan',
 } as const
 
 export const HEADER_TRANSAKSI = [
@@ -36,20 +37,25 @@ export const HEADER_TRANSAKSI = [
   'dihapus',
 ] as const
 const HEADER_KV = ['key', 'value'] as const
+const HEADER_PERCOBAAN = ['waktu', 'jenis', 'kunci'] as const
 
 export interface Keamanan {
   email: string
   password_hash: string
   pin_hash: string
   session_version: number
-  login_gagal: number
+  /** epoch ms: percobaan login di sheet `percobaan` sebelum waktu ini tidak dihitung lagi. */
+  login_hitung_sejak: number
   login_terkunci_sampai: string
   login_penguncian: number
-  pin_gagal: number
+  /** epoch ms: percobaan PIN (global) sebelum waktu ini tidak dihitung lagi. */
+  pin_hitung_sejak: number
+  pin_terkunci_sampai: string
+  pin_penguncian: number
   reset_token_hash: string
   reset_token_kedaluwarsa: string
-  reset_permintaan_jumlah: number
-  reset_permintaan_mulai: string
+  /** JSON {sid: kedaluwarsa epoch ms} — sesi yang sudah logout (dicabut di server). */
+  sesi_dicabut: string
 }
 
 const KEAMANAN_DEFAULT: Keamanan = {
@@ -57,21 +63,22 @@ const KEAMANAN_DEFAULT: Keamanan = {
   password_hash: '',
   pin_hash: '',
   session_version: 1,
-  login_gagal: 0,
+  login_hitung_sejak: 0,
   login_terkunci_sampai: '',
   login_penguncian: 0,
-  pin_gagal: 0,
+  pin_hitung_sejak: 0,
+  pin_terkunci_sampai: '',
+  pin_penguncian: 0,
   reset_token_hash: '',
   reset_token_kedaluwarsa: '',
-  reset_permintaan_jumlah: 0,
-  reset_permintaan_mulai: '',
+  sesi_dicabut: '',
 }
 const KUNCI_ANGKA_KEAMANAN = new Set<keyof Keamanan>([
   'session_version',
-  'login_gagal',
+  'login_hitung_sejak',
   'login_penguncian',
-  'pin_gagal',
-  'reset_permintaan_jumlah',
+  'pin_hitung_sejak',
+  'pin_penguncian',
 ])
 
 // ---------------------------------------------------------------------------
@@ -211,7 +218,7 @@ function keTransaksi(d: Record<string, NilaiSel>): Transaksi | null {
 // ---------------------------------------------------------------------------
 // Setup sheet
 // ---------------------------------------------------------------------------
-/** Membuat 3 sheet + header bila belum ada. Kolom yang hilang ditambahkan di ujung kanan. */
+/** Membuat 4 sheet + header bila belum ada. Kolom yang hilang ditambahkan di ujung kanan. */
 export async function siapkanSheet(): Promise<void> {
   await kunciTulis(async () => {
     const d = driver()
@@ -220,6 +227,7 @@ export async function siapkanSheet(): Promise<void> {
       [SHEET.transaksi, HEADER_TRANSAKSI],
       [SHEET.pengaturan, HEADER_KV],
       [SHEET.keamanan, HEADER_KV],
+      [SHEET.percobaan, HEADER_PERCOBAAN],
     ]
     for (const [judul, header] of defs) {
       if (!ada.includes(judul)) await d.tambahSheet(judul)
@@ -412,4 +420,51 @@ export async function ubahKeamanan<T>(fn: (k: Keamanan) => { perubahan: Partial<
     if (Object.keys(perubahan).length) await tulisKV(SHEET.keamanan, perubahan as Record<string, NilaiSel>)
     return hasil
   })
+}
+
+// ---------------------------------------------------------------------------
+// Log percobaan (login, PIN, reset, setup) — K-26
+// ---------------------------------------------------------------------------
+// Setiap percobaan DITAMBAHKAN sebagai baris baru SEBELUM tebakan diperiksa. Append di Google Sheets
+// tidak saling menimpa antar-instance serverless, jadi bila N permintaan datang bersamaan, hanya yang
+// barisnya termasuk N pertama yang melihat jumlah <= batas. Counter baca-ubah-tulis tidak bisa menjamin ini.
+export type JenisPercobaan = 'login' | 'pin' | 'reset' | 'setup'
+
+let sheetPercobaanSiap: Promise<void> | null = null
+function pastikanSheetPercobaan(): Promise<void> {
+  sheetPercobaanSiap ??= (async () => {
+    const d = driver()
+    if ((await d.daftarSheet()).includes(SHEET.percobaan)) return
+    try {
+      await d.tambahSheet(SHEET.percobaan)
+    } catch (err) {
+      // Instance lain mungkin baru saja membuatnya.
+      if (!(await d.daftarSheet()).includes(SHEET.percobaan)) throw err
+      return
+    }
+    await d.ubahBaris([{ sheet: SHEET.percobaan, baris: 1, nilai: [...HEADER_PERCOBAAN] }])
+  })().catch((err) => {
+    sheetPercobaanSiap = null
+    throw err
+  })
+  return sheetPercobaanSiap
+}
+
+/** Catat satu percobaan. `kunci` opsional (mis. id sesi untuk PIN). */
+export async function catatPercobaan(jenis: JenisPercobaan, kunci = ''): Promise<void> {
+  await pastikanSheetPercobaan()
+  await driver().tambahBaris(SHEET.percobaan, [Date.now(), jenis, kunci])
+}
+
+/** Percobaan berjenis `jenis` dengan waktu >= `sejak` (dibaca segar, tanpa cache). */
+export async function daftarPercobaan(jenis: JenisPercobaan, sejak: number): Promise<{ waktu: number; kunci: string }[]> {
+  await pastikanSheetPercobaan()
+  const t = await muatTabel(SHEET.percobaan)
+  const hasil: { waktu: number; kunci: string }[] = []
+  for (const b of t.baris) {
+    if (teks(b.data.jenis) !== jenis) continue
+    const waktu = angka(b.data.waktu)
+    if (waktu >= sejak) hasil.push({ waktu, kunci: teks(b.data.kunci) })
+  }
+  return hasil
 }

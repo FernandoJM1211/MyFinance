@@ -35,11 +35,7 @@ async function cek(pin: string) {
   }
 }
 
-async function logout() {
-  await $fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined)
-  auth.setStatus('anonim')
-  await navigateTo('/login')
-}
+const { logout } = useSesi()
 </script>
 
 <template>

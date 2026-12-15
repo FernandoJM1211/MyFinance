@@ -12,6 +12,7 @@
 │  ├─ composables/
 │  │  ├─ useApi.ts               # $fetch + tangani 401/423 + header x-terbuka-sampai; pesanError()
 │  │  ├─ useAuth.ts              # State status sesi; tujuanUntuk(status)
+│  │  ├─ useSesi.ts              # kunci() & logout(): status lokal diubah hanya setelah server mengonfirmasi
 │  │  ├─ useToast.ts             # Notifikasi singkat
 │  │  └─ useKonfirmasi.ts        # Dialog konfirmasi berbasis Promise
 │  ├─ utils/kurva.ts             # Kurva halus monotone, skala sumbu, useLebar (ResizeObserver)
@@ -44,12 +45,13 @@
 │  │  ├─ ringkasan.get.ts        # Saldo + hari ini + 5 terakhir (halaman Input)
 │  │  └─ dashboard.get.ts        # Agregasi per periode
 │  └─ utils/
-│     ├─ sheets.ts               # REPOSITORY: semua baca/tulis data + cache + kunci tulis
+│     ├─ sheets.ts               # REPOSITORY: semua baca/tulis data + cache + kunci tulis + log percobaan
 │     ├─ data/driver.ts          # Antarmuka driver (grid 2D per sheet)
 │     ├─ data/sheets-driver.ts   # Google Sheets REST (RAW)
 │     ├─ data/lokal-driver.ts    # File JSON .data/ (khusus dev)
 │     ├─ auth.ts                 # Status sesi, simpanSesi, geserKunci, samaAman (constant-time), konstanta
-│     ├─ pin.ts                  # verifikasiPin() + counter gagal di sheet
+│     ├─ pin.ts                  # verifikasiPin(): batas global + per sesi, penguncian berlipat (K-26)
+│     ├─ password.ts             # verifikasiPasswordTerbatas(): login & atur-pin (K-26)
 │     ├─ analitik.ts             # hitungSaldo, uraikanPeriode, hitungDashboard
 │     ├─ validasi.ts             # bacaBodyValid, validasiData, paramId
 │     ├─ email.ts                # Gmail (nodemailer) + template email reset
@@ -60,7 +62,8 @@
 │  ├─ utils/waktu.ts             # Tanggal WIB: hariIniWIB, tambahBulan, daftarHari, …
 │  └─ types/                     # model.ts (Transaksi, Dashboard, …), auth.d.ts (isi sesi)
 ├─ public/                       # favicon.svg, apple-touch-icon.png, icon-512.png, robots.txt
-├─ docs/                         # Pengetahuan sistem (folder ini) + blueprint/ asli
+├─ docs/                         # Pengetahuan sistem (folder ini) + blueprint/ asli + audit/ (laporan audit keamanan)
+├─ THREAT-MODEL.md               # Model ancaman (dibaca skill security-audit)
 ├─ nuxt.config.ts                # Modul, runtimeConfig, CSP & header keamanan
 ├─ .env.example                  # Template env (tanpa nilai)
 └─ CLAUDE.md                     # Aturan untuk asisten AI

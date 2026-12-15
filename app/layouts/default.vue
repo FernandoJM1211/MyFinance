@@ -2,7 +2,6 @@
 // Layout aplikasi: sidebar kiri (≥1024px) & bottom navigation (<1024px).
 const route = useRoute()
 const auth = useAuth()
-const api = useApi()
 const { konfirmasi } = useKonfirmasi()
 
 const MENU = [
@@ -13,19 +12,11 @@ const MENU = [
 ]
 const aktif = (ke: string) => route.path === ke
 
-async function kunci() {
-  try {
-    await api('/api/auth/kunci', { method: 'POST' })
-  } finally {
-    auth.setStatus('terkunci')
-    await navigateTo('/pin')
-  }
-}
+const sesiKu = useSesi()
+const kunci = () => sesiKu.kunci()
 async function logout() {
   if (!(await konfirmasi({ judul: 'Keluar dari MyFinance?', pesan: 'Kamu perlu masuk lagi dengan email & password.', teksYa: 'Keluar', bahaya: true }))) return
-  await $fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined)
-  auth.setStatus('anonim')
-  await navigateTo('/login')
+  await sesiKu.logout()
 }
 </script>
 

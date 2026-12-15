@@ -14,7 +14,16 @@ Legenda: ✅ selesai · 🧪 selesai, perlu uji pemilik · 🚧 sedang dikerjaka
 | 3 — Halaman Input | 🧪 | Perlu dicoba di HP sungguhan (kriteria "satu tangan di 360px") |
 | 4 — Saldo, Riwayat, Pengaturan | 🧪 | |
 | 5 — Dashboard | 🧪 | Angka cocok dengan perhitungan manual pada data uji |
-| 6 — Deploy & uji akhir | ❌ | Menunggu pemilik: buat service account/spreadsheet, Gmail App Password, project Vercel (docs/09) |
+| 6 — Deploy & uji akhir | 🧪 | Live di https://my-finance-theta-virid.vercel.app (Vercel, repo GitHub FernandoJM1211/MyFinance, 15 Des 2026). Cek otomatis lolos: HSTS/CSP, API 401 tanpa login, 403 tanpa Origin, /setup tertutup. Menunggu uji pemilik di HP (login, PIN, catat, reset password) |
+
+## Audit keamanan (15 Des 2026)
+
+Skill `cloudflare/security-audit-skill`, mode unit review "inti" (9 unit, pengecekan kedua, pass lintas unit,
+cek dependency OSV). Hasil: 0 kritis, 0 tinggi, 6 sedang, 8 rendah; 7 advisory library tidak berlaku (Nuxt 4.7.1
+sudah memuat perbaikannya). Semua temuan diperbaiki (K-26) dan diuji (25 skenario lolos). Laporan:
+[audit/2026-12-15/FINAL-REPORT.md](audit/2026-12-15/FINAL-REPORT.md). Belum dijalankan: lifecycle pass,
+entry-point pass, variant search, round 2 (dilewati karena pilihan "inti"); 3 temuan lintas unit tanpa
+pengecekan kedua.
 
 ## Hasil uji otomatis (15 Des 2026, driver lokal, build dev & produksi)
 

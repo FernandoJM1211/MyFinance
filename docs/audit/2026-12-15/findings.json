@@ -1,0 +1,607 @@
+{
+ "version": 1,
+ "health": {
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "skill_version": "095116d14429",
+  "plan_skill_version": "095116d14429",
+  "version_mismatch": false,
+  "refusals": 0,
+  "thin_units": 0,
+  "thin": false,
+  "second_check": true
+ },
+ "commit": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+ "scope": [],
+ "threat_model": {
+  "path": "THREAT-MODEL.md",
+  "sha256": "fd41dda7c551688e3e93a76d7b2ca33044c4ae2e22dc9f6d2925b9e8f65f340e",
+  "surfaces": 5,
+  "unmatched_paths": []
+ },
+ "summary": {
+  "findings": 11,
+  "by_severity": {
+   "low": 6,
+   "medium": 5,
+   "high": 0,
+   "critical": 0
+  },
+  "tracked": 1,
+  "carried": 0,
+  "seen_again": 0,
+  "not_seen_again": 0,
+  "rejected": 0,
+  "leads": 9,
+  "leads_answered": 5,
+  "open": 2,
+  "units": {
+   "total": 9,
+   "reviewed": 9,
+   "carried": 0,
+   "failed": 0
+  },
+  "second_check": {
+   "severity": "low",
+   "checked": 12,
+   "confirmed": 10,
+   "primitive": 0,
+   "refuted": 1,
+   "not-security": 0,
+   "unclear": 1,
+   "missing": 0,
+   "outputs_missing": []
+  },
+  "primitives": 0,
+  "dismissed": 1
+ },
+ "units": {
+  "total": 9,
+  "reviewed": [
+   "u001",
+   "u002",
+   "u003",
+   "u004",
+   "u005",
+   "u006",
+   "u007",
+   "u008",
+   "u009"
+  ],
+  "carried": [],
+  "failed": []
+ },
+ "findings": [
+  {
+   "title": "Login lockout is checked before the atomic counter update, so parallel requests get many more than 5 password guesses",
+   "category": "brute-force-limit-bypass",
+   "attacker": "P1, an anonymous internet user who sends many POST /api/auth/login requests at the same time with an Origin that matches the Host and the body {email, password}.",
+   "path": "POST /api/auth/login passes 01.origin.ts (attacker sets a matching Origin) and is in PUBLIK in 02.auth.ts:13 -> login.post.ts:20 reads keamanan -> :22-23 lock check, done outside any lock -> :31 verifyPassword runs for every request in the burst -> :35 ubahKeamanan counts the failures one after another only afterwards; a correct guess at :52-58 resets the counters without checking the lock again.",
+   "missing_control": "The attempt is not reserved and the lock is not checked inside the atomic ubahKeamanan step before the password is verified. Each request that has already passed line 23 still gets its guess checked, even after the lock has been set.",
+   "impact": "In each lock window an attacker gets as many password guesses as the requests they can send at once (bounded by Vercel concurrency), not 5. This breaks I3/W5. A correct guess in the burst also clears the lock and creates a session.",
+   "fix": "Inside one ubahKeamanan call, before verifyPassword: check login_terkunci_sampai, increment login_gagal, and refuse when it is over the limit. On success, reset the counter. To stop lost updates between instances, keep the counter in a store that has an atomic increment.",
+   "severity": "medium",
+   "confidence": "high",
+   "file": "server/api/auth/login.post.ts",
+   "line": 22,
+   "cwe": "CWE-367",
+   "threat_model_refs": [
+    "S1",
+    "I3",
+    "W5"
+   ],
+   "unit": "u006",
+   "location": "ok",
+   "id": "F-bb41c0f681",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "confirmed",
+    "severity": "medium",
+    "reason": "The lock is checked at :22-23 on a snapshot taken at :20, outside the lock. verifyPassword at :31 runs for every request in the burst. The failure is counted only afterwards in ubahKeamanan, and that is serialized only within one instance (sheets.ts:113-119). Nothing re-checks the lock inside the atomic step.",
+    "evidence": "server/api/auth/login.post.ts:20-35; server/utils/sheets.ts:115-119",
+    "input_controller": "P1, an anonymous internet user who controls the body and the Origin of POST /api/auth/login. The system does not trust P1.",
+    "before": "P1 can make 5 password guesses per lock window. The lock doubles each time, up to 24 h (login.post.ts:35-47, auth.ts:89-91). The only other limit is the nuxt-security limiter: 150 requests per minute per IP, per instance (nuxt.config.ts:93).",
+    "gain": "Every request that reads keamanan before the 5th failure is written gets its own password check. So each lock window allows about as many guesses as P1 can have in flight at once (more when P1 uses several IPs or instances), not 5. A correct guess resets the counters and creates a session.",
+    "preconditions": "P1 sends many requests at the same moment. The owner's password is weak enough to fall to the larger number of guesses. The PIN still guards the data after login.",
+    "blast_radius": "other-users"
+   }
+  },
+  {
+   "title": "Setup resets session_version to 1, so a revoked session cookie works again after the documented recovery",
+   "category": "session-revocation-bypass",
+   "attacker": "P3, or someone holding a stolen session cookie that has sv=1 and a loginAt within 7 days. The owner revoked it earlier by bumping session_version, through a password change, 5 wrong PINs, or a manual bump as docs/09:77 advises. The attacker sends that cookie.",
+   "path": "Owner follows the recovery runbook in docs/09-setup-deploy.md:75 (empties the keamanan sheet, sets the token, POST /api/setup) -> setup.post.ts:41-45 writes session_version: 1 -> the attacker sends POST /api/auth/atur-pin with the old cookie, an allowed Origin, and body {pin, konfirmasi}. 01.origin passes, 02.auth.ts:14 lets the path through because it is in PUBLIK, and wajibLogin -> auth.ts:41-45 sees sv === session_version (1) and an empty pin_hash, so the state is 'atur-pin' -> atur-pin.post.ts:19-24 stores the attacker's PIN and moves the session to 'terbuka'.",
+   "missing_control": "Setup always writes the fixed value session_version: 1. It does not choose a value that no earlier sealed cookie can hold, such as Date.now() or a random 31-bit integer.",
+   "impact": "A cookie that was revoked earlier moves from anonim to terbuka. The attacker gets full read and write access to the owner's transactions (A1), which survive recovery. The attacker also sets the PIN, so the owner is locked out of the PIN step.",
+   "fix": "In setup.post.ts, set session_version to a value that cannot repeat, for example Date.now() or randomInt(2**31). Optionally also tell operators to rotate NUXT_APP_SECRET during recovery.",
+   "severity": "medium",
+   "confidence": "high",
+   "file": "server/api/setup.post.ts",
+   "line": 45,
+   "cwe": "CWE-613",
+   "threat_model_refs": [
+    "S1",
+    "I1",
+    "W2"
+   ],
+   "unit": "u005",
+   "location": "ok",
+   "id": "F-f6764119fb",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "confirmed",
+    "severity": "medium",
+    "reason": "setup.post.ts:45 writes the fixed value 1. bacaStatusAuth checks only sv === session_version and loginAt (auth.ts:41-45). atur-pin is public and needs only wajibLogin plus state atur-pin (atur-pin.post.ts:12-24). So a revoked principal regains access, but only under strong preconditions.",
+    "evidence": "server/api/setup.post.ts:41-45; server/utils/auth.ts:42-45; server/api/auth/atur-pin.post.ts:12-24; docs/09-setup-deploy.md:75",
+    "input_controller": "P3, who holds a session cookie that was stolen earlier and later revoked by a session_version bump. P3 replays that cookie, and the system does not trust it.",
+    "before": "The revoked cookie is treated as anonim because sv no longer matches session_version (auth.ts:42).",
+    "gain": "The recovery runbook in docs/09:75 runs setup, and setup always writes session_version: 1. Any stolen cookie with sv=1 and loginAt within 7 days becomes valid again. A later password change (sv=2) likewise revives stolen sv=2 cookies. Because pin_hash is now empty, the state is atur-pin, so P3 can set the PIN with atur-pin.post.ts and reach terbuka. That gives full access to A1, which survives recovery, and locks the owner out of the PIN step.",
+    "preconditions": "P3 holds a stolen cookie whose sv equals the value after setup and whose loginAt is within 7 days. The owner runs the documented recovery within that window. P3 acts before the owner sets the PIN, or else P3 still gets a valid terkunci session with 5 PIN tries.",
+    "blast_radius": "other-users"
+   }
+  },
+  {
+   "title": "The PIN attempt limit is counted after each guess is checked, so parallel requests get more than 5 guesses",
+   "category": "brute-force-limit-bypass",
+   "attacker": "P3 holds a logged-in session in state `terkunci` but does not know the PIN. They send many `POST /api/auth/pin` requests at once, with the session cookie, `Origin` set to the app host, and body `{\"pin\":\"NNNNNN\"}`, each with a different guess.",
+   "path": "Each request passes 01.origin (same-host Origin). 02.auth.ts:13 lists `/api/auth/pin` in `PUBLIK`, so it skips the session check. pin.post.ts:12 `wajibLogin` reads `keamanan` from a cache that can be up to 5 s old (auth.ts:36, sheets.ts:104). pin.post.ts:16 calls `verifikasiPin`. pin.ts:8-9 runs `verifyPassword` without first reading `pin_gagal` and without comparing the caller's `sv` to `session_version`. Only after that does pin.ts:14 increment the counter, inside `kunciTulis`, which queues writes within one instance only (sheets.ts:115). Every request that is already in flight therefore gets its guess checked, and a correct guess returns `benar` and runs `geserKunci` (pin.post.ts:18). Requests that started before the 5th failure bumps `session_version` are still checked after the bump.",
+   "missing_control": "An attempt is never reserved, and the limit and the caller's session version are never checked, atomically before the PIN is verified. The counter only records failures after they happen.",
+   "impact": "P3 can test far more than 5 PINs on one stolen session: up to the number of requests in flight before the 5th recorded failure (several sequential Google Sheets writes, roughly 1-3 s), times the number of serverless instances. A hit unlocks the session (state `terbuka`, all financial data) or at least reveals the PIN. This weakens invariant I4 and wanted item W5.",
+   "fix": "Inside `ubahKeamanan`, before running scrypt: refuse when `pin_gagal >= BATAS_GAGAL_PIN` or `kk.session_version !== ctx.sesi.sv`, otherwise increment `pin_gagal` first. Verify the PIN after that, and reset the counter only on success. Pass the caller's `sv` into `verifikasiPin`.",
+   "severity": "medium",
+   "confidence": "high",
+   "file": "server/utils/pin.ts",
+   "line": 9,
+   "cwe": "CWE-307",
+   "threat_model_refs": [
+    "S1",
+    "I4",
+    "W5",
+    "V1",
+    "V2"
+   ],
+   "unit": "u008",
+   "location": "ok",
+   "id": "F-f7345aa302",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "confirmed",
+    "severity": "low",
+    "reason": "verifikasiPin runs verifyPassword (pin.ts:8-9) before any reserved attempt and without comparing sv. The counter goes up only afterwards in ubahKeamanan (pin.ts:14-20), and kunciTulis serializes only within one instance. The gain is real but only probabilistic, so the severity is low.",
+    "evidence": "server/utils/pin.ts:8-20; server/api/auth/pin.post.ts:12-18; server/utils/sheets.ts:115-119",
+    "input_controller": "P3, who holds a session in state terkunci but not the PIN. The system trusts P3 for only 5 tries at /api/auth/pin.",
+    "before": "5 PIN guesses per session. After the 5th wrong PIN, session_version goes up and P3 needs the password to get a new session.",
+    "gain": "Every request in flight before the serialized 5th failure is written gets its own PIN check, and counters are not serialized across instances at all. So one stolen session can test tens to hundreds of PINs out of about 10^6, not 5. A hit that lands before the bump gives terbuka. A hit after the bump only reveals the PIN, because the cookie then carries a stale sv.",
+    "preconditions": "P3 holds a stolen session cookie in state terkunci and sends a burst. The chance of success stays small (burst size divided by about 10^6), and there is one burst per stolen session.",
+    "blast_radius": "other-users"
+   }
+  },
+  {
+   "title": "Password-reset link uses the request's Host/origin when NUXT_APP_URL is empty (the default)",
+   "category": "host-header-injection",
+   "attacker": "P1, who sends POST /api/auth/lupa-password with the owner's email, a forged Host (or a forwarded-host header that the runtime honours), and an Origin set to the same host.",
+   "path": "Request -> 01.origin.ts:12-35 allows it because the Origin matches the forged Host -> lupa-password.post.ts:19-35 makes a valid token -> :39 base = cfg.appUrl || getRequestURL(event).origin, and appUrl defaults to '' (nuxt.config.ts:57, .env.example:25; docs/02 calls it only 'Disarankan', recommended) -> :40-41 the email to the owner contains https://<attacker-host>/reset-password?token=... . Inferred step: getRequestURL reflects the attacker's Host.",
+   "missing_control": "The host for the reset link does not come from configuration only. There is no allow-list, and the code does not refuse to send when appUrl is missing.",
+   "impact": "If the owner clicks the link, the reset token goes to the attacker's server. The attacker then sets a new password and ends all of the owner's sessions. The PIN still guards the data.",
+   "fix": "Require appUrl for reset emails (refuse or log an error when it is empty), or check the request host against a configured allow-list before building the link.",
+   "severity": "medium",
+   "confidence": "medium",
+   "file": "server/api/auth/lupa-password.post.ts",
+   "line": 39,
+   "cwe": "CWE-640",
+   "threat_model_refs": [
+    "S1",
+    "W2",
+    "I5"
+   ],
+   "holds_if": "NUXT_APP_URL is left empty in the deployment and the Vercel edge/runtime passes an attacker-chosen Host or X-Forwarded-Host through to getRequestURL.",
+   "unit": "u006",
+   "location": "ok",
+   "id": "F-8ac0d324c2",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "unclear",
+    "severity": "medium",
+    "reason": "The code falls back to getRequestURL(event).origin (lupa-password.post.ts:39). In the h3 version installed here, getRequestURL ignores X-Forwarded-Host by default (node_modules/h3/dist/cache.mjs:281-287), so that part of the path is refuted and only a forged Host header remains. Whether Vercel routes a request with a foreign Host to this deployment, and whether production leaves NUXT_APP_URL empty, is outside the repository. docs/09:57 tells the operator to set NUXT_APP_URL.",
+    "evidence": "server/api/auth/lupa-password.post.ts:39; node_modules/h3/dist/cache.mjs:281-287; nuxt.config.ts:57; docs/09-setup-deploy.md:57",
+    "input_controller": "P1, who controls the request headers of POST /api/auth/lupa-password.",
+    "before": "P1 can make a reset email go to the owner, at most 3 per hour, but cannot choose the link in it.",
+    "gain": "Only if NUXT_APP_URL is empty and a Host that P1 chooses reaches the function: the reset link points to P1's host. If the owner clicks it, the token leaks and P1 can reset the password.",
+    "preconditions": "NUXT_APP_URL is unset, against docs/09:57. The hosting edge forwards an arbitrary Host header to the function. The owner clicks a link in an email they did not ask for.",
+    "blast_radius": "other-users"
+   }
+  },
+  {
+   "title": "No attempt limit or minimum length on the setup token at the public /api/setup",
+   "category": "brute-force",
+   "attacker": "P1, an anonymous internet user, sends POST /api/setup with any Origin that 01.origin.ts accepts and a body {token, email, password, nama, saldoAwal, tanggalSaldoAwal}. The attacker controls the token guess.",
+   "path": "POST /api/setup -> 01.origin.ts (only an Origin check) -> 02.auth.ts:15 (in PUBLIK, so no session is needed) -> setup.post.ts:18 accepts any token length from 1 to 200 -> setup.post.ts:32 compares the token with no counter, lockout, or delay -> on a match during the window before an account exists, :38-55 create the attacker's account.",
+   "missing_control": "Failed setup-token attempts are not limited, and the token has no minimum length or entropy check. Login, PIN, and reset all have limits. Setup is the only public auth entry with none.",
+   "impact": "A weak token can be guessed during the first-deploy window, or during the recovery window of docs/09:75. During recovery the transactions are still in the sheet, so the attacker who creates the account gets full access to A1.",
+   "fix": "Refuse setup when cfg.setupToken is shorter than 32 characters. Add a failure counter with a lockout, for example in the keamanan sheet or in memory.",
+   "severity": "medium",
+   "confidence": "medium",
+   "file": "server/api/setup.post.ts",
+   "line": 32,
+   "cwe": "CWE-307",
+   "threat_model_refs": [
+    "S1",
+    "I6",
+    "W2",
+    "W5"
+   ],
+   "holds_if": "The deployed NUXT_SETUP_TOKEN is short or guessable. .env.example:28 gives no guidance, and docs/09:15 uses the example 'token-setup-lokal'.",
+   "unit": "u005",
+   "location": "ok",
+   "id": "F-7024c79881",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "confirmed",
+    "severity": "low",
+    "reason": "setup.post.ts:18 accepts a token of any length from 1 to 200, and :32 compares it with no counter or delay. The missing limit is real, but an attack needs a weak operator-chosen token and a short, unannounced window, so the severity is low.",
+    "evidence": "server/api/setup.post.ts:18,32,39",
+    "input_controller": "P1, who controls the token guess sent to /api/setup. The token value itself is chosen by the trusted operator (P5).",
+    "before": "P1 cannot create the account without the token. Setup closes for good once an account exists (setup.post.ts:39), and the docs say to remove the token afterwards (docs/09:59).",
+    "gain": "Unlimited online token guesses during the setup or recovery window, limited only by the limiter of 150 requests per minute per IP, per instance. If the token is weak, P1 creates the account, and during recovery that gives full access to A1.",
+    "preconditions": "The operator picks a short or guessable NUXT_SETUP_TOKEN. P1 guesses it during the short window between redeploy and the owner finishing setup.",
+    "blast_radius": "other-users"
+   }
+  },
+  {
+   "title": "Client reports logout / 'Kunci sekarang' as done when the server request failed, so the session stays unlocked",
+   "category": "fail-open-session-termination",
+   "attacker": "P3, someone holding a device the owner left open. They need nothing beyond physical access after the owner tapped Logout or 'Kunci sekarang' on the settings page.",
+   "path": "Owner clicks Logout -> pengaturan.vue:94 `$fetch('/api/auth/logout').catch(() => undefined)` swallows a network/5xx/429 failure -> pengaturan.vue:95-96 sets local status 'anonim' and shows /login, but the cookie is never cleared (server/api/auth/logout.post.ts:5 did not run) -> P3 reloads -> auth.global.ts:9 asks /api/auth/status, which reports 'terbuka' while unlockedUntil is still open -> the full app opens without the PIN. The same happens at pin.vue:39 for logout, and in kunci() at pengaturan.vue:84-90, where `finally` sets 'terkunci' and goes to /pin even if POST /api/auth/kunci failed. A reload of /pin then finds server state 'terbuka' and auth.global.ts:24 sends the user into the app.",
+   "missing_control": "The client never checks that the logout or lock request succeeded before it tells the user the session is closed or locked. On failure it should keep the user on the page, show an error, and retry.",
+   "impact": "If the logout or lock request fails, the owner sees a logged-out or locked screen while the server session is still unlocked. A person at the device can read and change the financial records (A1) without the PIN until the 15-minute sliding window runs out, or the password, if only the unlock window was meant to close.",
+   "fix": "Remove the `.catch(() => undefined)` and the `finally` pattern. Await the request, and set the local status and navigate only after a 2xx response. Otherwise show an error and keep the user on the page.",
+   "severity": "low",
+   "confidence": "high",
+   "file": "app/pages/pengaturan.vue",
+   "line": 94,
+   "cwe": "CWE-613",
+   "threat_model_refs": [
+    "W2",
+    "S5",
+    "P3"
+   ],
+   "unit": "u004",
+   "location": "ok",
+   "id": "F-fe085b273a",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "confirmed",
+    "severity": "low",
+    "reason": "pengaturan.vue:94 and pin.vue:39 swallow the error of the logout call. kunci() sets terkunci in `finally` (pengaturan.vue:84-90) even when POST /api/auth/kunci failed. On reload, auth.global.ts:24 and :28 follow the server state, which is still terbuka.",
+    "evidence": "app/pages/pengaturan.vue:84-96; app/pages/pin.vue:39; app/middleware/auth.global.ts:9,24",
+    "input_controller": "P3, a person with physical access to the owner's device after the owner tapped Logout or 'Kunci sekarang'.",
+    "before": "If the logout or lock request succeeds, P3 meets the login screen or the PIN screen.",
+    "gain": "If the request fails (network error, 5xx, or 429 from the limiter), the UI shows a logged-out or locked screen while the server cookie stays terbuka. A reload then opens the app without the PIN until the unlock window ends.",
+    "preconditions": "The logout or lock request fails without the owner noticing, and P3 reaches the device before the 15-minute window runs out.",
+    "blast_radius": "other-users"
+   }
+  },
+  {
+   "title": "Logout clears only the cookie on this device; a copied sealed cookie stays valid for up to 7 days",
+   "category": "session-invalidation",
+   "attacker": "Anyone who copied the session cookie value before the owner logged out (for example P3 on a shared device).",
+   "path": "POST /api/auth/logout -> logout.post.ts:5 clearUserSession removes only the browser cookie -> session_version is unchanged, so auth.ts:42 still accepts the copied cookie with the same sv until loginAt+7d.",
+   "missing_control": "Logout does not revoke anything on the server (no session_version bump and no per-session id deny-list).",
+   "impact": "A session survives logout (W2). This needs a copied cookie value, and the copy still has to pass the PIN.",
+   "fix": "Bump session_version on logout, or keep a per-session id that logout revokes, if per-device logout is not a requirement.",
+   "severity": "low",
+   "confidence": "high",
+   "file": "server/api/auth/logout.post.ts",
+   "line": 5,
+   "cwe": "CWE-613",
+   "threat_model_refs": [
+    "S1",
+    "W2"
+   ],
+   "unit": "u006",
+   "location": "ok",
+   "id": "F-1c3a0d0000",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "confirmed",
+    "severity": "low",
+    "reason": "logout.post.ts:5 only clears this browser's cookie. bacaStatusAuth accepts any cookie whose sv matches (auth.ts:42). docs/01:72 describes logout as cookie-only, but the threat model W2 lists 'a session that survives logout' as a wanted finding.",
+    "evidence": "server/api/auth/logout.post.ts:5; server/utils/auth.ts:42-43",
+    "input_controller": "Anyone who copied the HttpOnly session cookie value before the owner logged out.",
+    "before": "The holder of a copied cookie has a session until it expires or until session_version is bumped.",
+    "gain": "Logout does not end that copied session. It stays valid, in state terkunci, until loginAt + 7 days. The PIN is still required.",
+    "preconditions": "The attacker copied the HttpOnly cookie value earlier, which needs device or devtools access, and still has to get past the PIN.",
+    "blast_radius": "other-users"
+   }
+  },
+  {
+   "title": "reset-password runs scrypt before checking the token, with no rate limit, for anonymous callers",
+   "category": "resource-exhaustion",
+   "attacker": "P1, who sends any number of POST /api/auth/reset-password requests with a random 20-200 character token and a valid-looking password.",
+   "path": "Request -> 02.auth.ts:11 PUBLIK -> reset-password.post.ts:12 schema -> :13 hashPassword (scrypt) runs before the token check at :16-19 -> 400.",
+   "missing_control": "The token is not checked before the expensive hash, and the endpoint has no rate limit.",
+   "impact": "Each anonymous request costs one scrypt run, so serverless CPU and billing can be driven up. Account security is not affected.",
+   "fix": "Check the token under ubahKeamanan first and hash the new password only after the token is valid (re-check the token atomically when writing), or add a rate limit.",
+   "severity": "low",
+   "confidence": "high",
+   "file": "server/api/auth/reset-password.post.ts",
+   "line": 13,
+   "cwe": "CWE-770",
+   "threat_model_refs": [
+    "S1"
+   ],
+   "unit": "u006",
+   "location": "ok",
+   "id": "F-190c77b3b6",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "confirmed",
+    "severity": "low",
+    "reason": "hashPassword runs at :13, before the token is validated inside ubahKeamanan at :16-19. The only bound is the per-IP, per-instance limiter (nuxt.config.ts:93). The impact is resource cost only.",
+    "evidence": "server/api/auth/reset-password.post.ts:12-19; nuxt.config.ts:93",
+    "input_controller": "P1, an anonymous caller of POST /api/auth/reset-password.",
+    "before": "P1 cannot trigger unlimited scrypt runs elsewhere. Login runs scrypt only until the lock is set, and setup hashes only after the token matches.",
+    "gain": "One scrypt hash per anonymous request with any 20-200 character token. Only the limiter bounds it (150 requests per minute per IP, per instance), so P1 can drive up serverless CPU and billing.",
+    "preconditions": "none",
+    "blast_radius": "none"
+   }
+  },
+  {
+   "title": "Password change has no attempt limit on the old password",
+   "category": "missing-attempt-limit",
+   "attacker": "A holder of a session in state terbuka (for example a device left unlocked inside the 15-minute window), who sends repeated PUT /api/pengaturan/password with guessed passwordLama values.",
+   "path": "PUT /api/pengaturan/password -> 01.origin.ts same-origin -> 02.auth.ts:23-31 needs terbuka and also slides the lock -> password.put.ts:24 verifyPassword with no counter -> on success :29-34 the password changes, session_version goes up, and only the attacker's session survives.",
+   "missing_control": "Wrong old passwords are not counted. Its sibling pin.put.ts:18 counts wrong old PINs through verifikasiPin, and login counts failures.",
+   "impact": "Someone who briefly has an unlocked session can brute-force the account password without limit. They can then turn temporary access into a permanent takeover that logs the owner out on every other device.",
+   "fix": "Count wrong passwordLama values, for example in login_gagal or with verifikasiPin-style handling that ends the session after 5 failures.",
+   "severity": "low",
+   "confidence": "high",
+   "file": "server/api/pengaturan/password.put.ts",
+   "line": 24,
+   "cwe": "CWE-307",
+   "threat_model_refs": [
+    "S1",
+    "W5"
+   ],
+   "tracked": "docs/08-keputusan-skenario.md:166-169 (K-21: ganti password tidak memicu penguncian)",
+   "unit": "u006",
+   "location": "ok",
+   "id": "F-5b258d0b3f",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "refuted",
+    "severity": "low",
+    "reason": "The owner documented and accepted this behaviour with a written reason in decision K-21: a wrong old password does not count toward a lockout because the endpoint is reachable only after login and PIN. The finding shows no documented or default use that breaks that reason.",
+    "evidence": "docs/08-keputusan-skenario.md:166-169; server/api/pengaturan/password.put.ts:23-26",
+    "input_controller": "Someone who holds a session in state terbuka, which means they already passed the password and the PIN.",
+    "before": "They already have full read and write access to A1 and can keep the session alive by staying active.",
+    "gain": "Unlimited online guessing of the account password through password.put.ts, which would turn temporary access into a permanent takeover.",
+    "preconditions": "An already unlocked session, which in practice means the owner's device was left unlocked.",
+    "blast_radius": "other-users"
+   }
+  },
+  {
+   "title": "Cross-site top-level GET to any protected /api route extends the PIN auto-lock window",
+   "category": "csrf",
+   "attacker": "P2, a cross-site page the owner visits while their session is in state `terbuka`. The page can trigger top-level GET navigations, e.g. `GET /api/ringkasan`, and the browser sends the SameSite=Lax cookie with them.",
+   "path": "The victim's browser makes a top-level `GET /api/ringkasan` with the session cookie. 01.origin.ts:9 returns early for GET, so no Origin check runs. 02.auth.ts:23 finds the session `terbuka`, and 02.auth.ts:29 calls `geserKunci`, which goes through auth.ts:61-62 and `simpanSesi` (auth.ts:53) and rewrites the sealed cookie with `unlockedUntil` set to now plus 15 minutes.",
+   "missing_control": "A GET changes session state (the sliding unlock deadline) but gets no same-origin or Sec-Fetch-Site check. The Origin check only covers POST/PUT/PATCH/DELETE.",
+   "impact": "An attacker page can keep pushing back the owner's PIN auto-lock (starting from `terbuka`, the session stays `terbuka` and never reaches `terkunci`). That weakens the protection the lock gives against P3 on an unattended device. It does not expose data.",
+   "fix": "Only slide the lock on requests that come from the app itself: call `geserKunci` only when `sec-fetch-site` is `same-origin` (or the Origin matches), or move the slide to an explicit same-origin POST heartbeat.",
+   "severity": "low",
+   "confidence": "high",
+   "file": "server/middleware/02.auth.ts",
+   "line": 29,
+   "cwe": "CWE-352",
+   "threat_model_refs": [
+    "W4",
+    "S2",
+    "I7"
+   ],
+   "unit": "u007",
+   "location": "ok",
+   "id": "F-f7c10378da",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "confirmed",
+    "severity": "low",
+    "reason": "01.origin.ts:9 returns early for GET. 02.auth.ts:29 calls geserKunci, which rewrites the sealed cookie with a new unlockedUntil (auth.ts:57-63). Lax cookies are sent on cross-site top-level navigations. K-23 defines activity as the app's own requests, not cross-site ones.",
+    "evidence": "server/middleware/01.origin.ts:9; server/middleware/02.auth.ts:23-29; server/utils/auth.ts:57-63",
+    "input_controller": "P2, a cross-site page that can trigger top-level GET navigations, for example by navigating a popup it opened. The browser sends the SameSite=Lax cookie with them.",
+    "before": "P2 cannot send state-changing POST, PUT, PATCH or DELETE calls, which 01.origin.ts blocks. P2 cannot read the responses.",
+    "gain": "P2 can keep sliding the owner's unlocked window by navigating to any protected GET /api/* route, so the PIN auto-lock never starts. No data is exposed.",
+    "preconditions": "The owner's session is terbuka. The owner has the attacker's page open (with a popup it can navigate) while leaving the device unattended. A P3 then uses the device.",
+    "blast_radius": "other-users"
+   }
+  },
+  {
+   "title": "Any successful unlock resets the shared PIN failure counter, so a stolen session gets 4 guesses per unlock by the owner",
+   "category": "brute-force-limit-bypass",
+   "attacker": "P3 has the owner's session cookie in state `terkunci` and sends `POST /api/auth/pin` with 4 wrong guesses at a time.",
+   "path": "P3 sends 4 wrong PINs, which sets `pin_gagal` to 4 (pin.ts:14-19). The owner then unlocks on their own device, and pin.ts:11 writes `pin_gagal: 0` to the single global counter in sheet `keamanan`. P3 sends 4 more guesses, and so on. P3's session stays valid until its 7-day limit (auth.ts:43) because the 5th failure never happens.",
+   "missing_control": "PIN failures are not counted per session (for example, kept in the sealed session or keyed by `loginAt`). Instead, one global counter is cleared by a success from any session.",
+   "impact": "P3 gets an unbounded number of PIN guesses over the session's lifetime (4 per owner unlock, and the app locks itself after 15 minutes idle) and is never logged out. The 5-try rule in P3's definition and I4 does not hold.",
+   "fix": "Count PIN failures per session, or do not reset failures made by other sessions. For example, keep a failure count in the sealed session as well as the global counter, and bump `session_version` when either reaches 5.",
+   "severity": "low",
+   "confidence": "high",
+   "file": "server/utils/pin.ts",
+   "line": 11,
+   "cwe": "CWE-307",
+   "threat_model_refs": [
+    "S1",
+    "I4",
+    "W5",
+    "P3"
+   ],
+   "unit": "u008",
+   "location": "ok",
+   "id": "F-ef23c9d519",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "confirmed",
+    "severity": "low",
+    "reason": "verifikasiPin resets the one shared counter on any success (pin.ts:11) and counts failures across all sessions (pin.ts:14-19). Nothing limits guesses per session, so the 5-try rule (I4/W5) does not hold against P3 while the owner keeps using the app. The PIN has 10^6 possible values and sessions last at most 7 days, so the real gain is small.",
+    "evidence": "server/utils/pin.ts:11, server/utils/pin.ts:14-19, server/api/auth/pin.post.ts:12-16, server/utils/auth.ts:43",
+    "input_controller": "P3, who holds the owner's session cookie in state `terkunci` but not the PIN. The threat model trusts P3 only for `/api/auth/pin`, with 5 tries.",
+    "before": "P3 can send `POST /api/auth/pin` with a valid session (pin.post.ts:12 `wajibLogin` accepts `terkunci`, and 02.auth.ts:13 lists the route as public). The design allows 5 consecutive wrong PINs. The 5th one bumps `session_version` and ends every session (pin.ts:16-17).",
+    "gain": "A correct PIN from any session clears the single global `pin_gagal` counter (pin.ts:11). So each time the owner unlocks on their own device, P3 gets 4 more guesses, and P3's session never ends before its 7-day limit (auth.ts:43). Over the session's life that adds up to about 4 x (number of owner unlocks) guesses against a 6-digit PIN, not 5. That is still a small chance of success.",
+    "preconditions": "P3 already has a stolen or left-open logged-in device. The owner keeps unlocking on another device between P3's batches of guesses. P3 must stop at 4 wrong guesses per batch.",
+    "blast_radius": "own"
+   }
+  },
+  {
+   "title": "Forgot-password response time shows whether an email is the registered one",
+   "category": "user-enumeration",
+   "attacker": "P1, who sends POST /api/auth/lupa-password with candidate emails and measures the response time.",
+   "path": "lupa-password.post.ts:17 returns at once for a wrong email -> for the right email :20-35 writes to the sheet and :41 waits for the Gmail SMTP send before :42 returns the same RESPON. Inferred step: the SMTP and sheet delay can be measured.",
+   "missing_control": "The work and the response time are not made equal for matching and non-matching emails (for example by sending the email in the background or adding a fixed delay).",
+   "impact": "The attacker learns the owner's login email, which is half of the login credential. The comment at line 1 says the endpoint is meant to keep this secret.",
+   "fix": "Answer before the sheet write and email send finish (for example with event.waitUntil), or pad every response to the same time.",
+   "severity": "low",
+   "confidence": "medium",
+   "file": "server/api/auth/lupa-password.post.ts",
+   "line": 17,
+   "cwe": "CWE-208",
+   "threat_model_refs": [
+    "S1"
+   ],
+   "unit": "u006",
+   "location": "ok",
+   "id": "F-6a199a7e6b",
+   "first_seen": "7448fa7d6d772eebf36ed33bea96d224d4a83261",
+   "check": {
+    "verdict": "confirmed",
+    "severity": "low",
+    "reason": "The comment at line 1 promises that the endpoint never reveals the registered email, but the matching branch alone does a sheet write and an awaited SMTP send before it answers. Login equalizes its timing; forgot-password does not, so the gain is the email address. That value is low, because the password and the PIN still protect the account.",
+    "evidence": "server/api/auth/lupa-password.post.ts:17, server/api/auth/lupa-password.post.ts:20-41, server/api/auth/login.post.ts:28-31",
+    "input_controller": "P1, an anonymous internet user, who sends `POST /api/auth/lupa-password` with a valid Origin header (any HTTP client can set one) and candidate emails.",
+    "before": "P1 cannot learn the email through login: login.post.ts:28-31 runs scrypt against a dummy hash and writes the failure counter for both a wrong email and a wrong password, so response times match. Forgot-password returns the same body for every request.",
+    "gain": "When the email is wrong, the handler returns right after one sheet read (lupa-password.post.ts:17). When it is right, it also does a sheet write through ubahKeamanan (:20-35) and waits for the Gmail SMTP send (:41), which takes hundreds of ms or more. P1 can tell the two apart and learn the owner's login email, which is one of the two login factors. Guesses at wrong emails are not rate-limited, and the 3-per-hour limit applies only after a match.",
+    "preconditions": "P1 can measure the timing difference through Vercel's noise, which the SMTP delay makes easy. A correct guess sends a reset email to the owner, which the owner may notice. P1 still needs the password (login lockout) and the PIN.",
+    "blast_radius": "own"
+   }
+  }
+ ],
+ "not_seen_again": [],
+ "leads": [
+  {
+   "file": "server/middleware/01.origin.ts",
+   "line": 1,
+   "question": "nuxt.config.ts:96 turns off nuxt-security CSRF and relies on this middleware alone. Check that every POST/PUT/PATCH/DELETE under /api/ is rejected when the Origin header is missing, is 'null', or does not exactly match the request host or appUrl, so W4 cannot be reached by a request that has no Origin.",
+   "from": "u001",
+   "unit": "u007"
+  },
+  {
+   "file": "server/utils/auth.ts",
+   "line": 1,
+   "question": "nuxt.config.ts:62-64 sets only a 7-day cookie maxAge, so check that the server-side loginAt/session_version check (I1) runs on every request and that the session is rotated (replaceUserSession) on login and on PIN unlock.",
+   "from": "u001",
+   "unit": "u008"
+  },
+  {
+   "file": "nuxt.config.ts",
+   "line": 80,
+   "question": "With `ssr: false` (line 20), does nuxt-security actually insert a per-request nonce into the SPA shell? If it does not, check whether invariant I18 (CSP nonce + `strict-dynamic`) works as documented or whether the CSP falls back to something weaker or breaks.",
+   "from": "u003",
+   "unit": "u001"
+  },
+  {
+   "file": "app/components/ConfirmDialog.vue",
+   "line": 1,
+   "question": "riwayat.vue:69 passes the user-controlled `keterangan` into `konfirmasi({ pesan })`. Confirm that the dialog renders `pesan` as text (mustache), not HTML.",
+   "from": "u004",
+   "unit": "u002"
+  },
+  {
+   "file": "docs/09-setup-deploy.md",
+   "line": 75,
+   "question": "Should the recovery runbook tell the operator to rotate NUXT_APP_SECRET, so that old sealed cookies cannot match a reset session_version?",
+   "from": "u005",
+   "unit": null
+  },
+  {
+   "file": "server/utils/pin.ts",
+   "line": 17,
+   "question": "After 5 wrong PINs, pin_gagal is reset to 0 and only session_version is bumped. Can an attacker who knows the password log in again and again to get 5 new PIN guesses each time, with no limit on PIN guesses across logins?",
+   "from": "u006",
+   "unit": "u008"
+  },
+  {
+   "file": "server/utils/sheets.ts",
+   "line": 114,
+   "question": "kunciTulis serialises writes only inside one serverless instance. Do concurrent instances lose updates to login_gagal, pin_gagal, and reset_permintaan_jumlah (read-modify-write on the sheet without compare-and-set), so that P1/P3 get more than the stated attempt limits?",
+   "from": "u006",
+   "unit": "u008"
+  },
+  {
+   "file": "server/utils/sheets.ts",
+   "line": 1,
+   "question": "Do `ubahTransaksi`, `cariTransaksi` and `hapusTransaksi` skip rows with `dihapus=TRUE`, and do they locate the row by `id` right before writing, so a concurrent delete or insert cannot shift the target row (W6)?",
+   "from": "u007",
+   "unit": "u008"
+  },
+  {
+   "file": "nuxt.config.ts",
+   "line": 1,
+   "question": "Do Nitro routeRules or the Vercel adapter add any path rewrite or alias (prefix, base URL, trailing-slash or case redirect) that lets a request reach a `/api/**` handler under a pathname that does not start with `/api/`?",
+   "from": "u007",
+   "unit": "u001"
+  }
+ ],
+ "open": [
+  {
+   "file": "server/middleware/02.auth.ts",
+   "line": 19,
+   "claim": "Both middlewares decide on raw `event.url.pathname` (02.auth.ts:19-21, 01.origin.ts:8). The installed runtime is nitropack 2.14 with h3 1.15 (@nuxt/nitro-server/package.json:48,54). That h3 percent-decodes the path before router lookup (node_modules/nitropack/node_modules/h3/dist/index.mjs:1996 and 2148-2153, `_decodePath`). So if `event.url.pathname` here is the undecoded WHATWG pathname, P1 can send `GET /%61pi/transaksi` or `DELETE /%61pi/transaksi/<id>` (no cookie, state `anonim`). It fails `startsWith('/api/')`, skips both auth and the Origin check, and still reaches the `/api/transaksi` ",
+   "decides": "h3 v1's H3Event has no `url` getter (index.mjs:1798-1827). So the open question is what object the `nuxt/server` `defineHandler` hands these middlewares, and whether its `event.url.pathname` is the decoded path the router matches (safe) or the raw request URL (bypass). If `event.url` is undefined, every request throws instead, which fails closed.",
+   "look": "node_modules/nuxt/dist/server/index.js (the `defineHandler` and event facade it exports) plus nitropack's runtime app.mjs; or a live request to `/%61pi/transaksi` against `npm run dev`.",
+   "from": "u007"
+  },
+  {
+   "file": "server/utils/sheets.ts",
+   "line": 408,
+   "claim": "`ubahKeamanan` is atomic only within one instance (its comment says so, and `kunciTulis` at line 115 is a module-level queue). Read-modify-writes of `login_gagal`, `pin_gagal` and `reset_permintaan_jumlah` running on separate instances can overwrite each other, which lets the login, PIN and reset limits be exceeded.",
+   "decides": "Whether the Vercel deployment runs several concurrent function instances for `/api/auth/*`.",
+   "look": "Vercel project concurrency and function settings, and how instances behave under parallel load.",
+   "from": "u008"
+  }
+ ],
+ "notes": [
+  {
+   "unit": "u001",
+   "text": "Attacker assumed: P1/P2 from the threat model. Candidates dropped: (1) Session secret wiring. runtimeConfig has no appSecret or session.password, but nuxt-auth-utils 0.6 seals sessions with a key derived from Nuxt's appSecret (node_modules/nuxt-auth-utils/dist/module.mjs:88-99). Nuxt's secret.js:21-28 throws a 500 when appSecret is unset or shorter than 32 characters, and builds do not generate one, so it fails closed. NUXT_APP_SECRET in .env.example:17 is the correct variable. (2) isDev at nuxt.config.ts:4 (NODE_ENV !== 'production') turns off the secure cookie, HSTS, the rate limiter and upgrade-insecure-requests. `nuxt build` sets NODE_ENV=production, so every Vercel build, preview builds included, gets the production values; only `nuxt dev` turns them off. (3) csrf:false at nuxt.config.ts:96. CSRF is covered by the explicit SameSite=Lax cookie at nuxt.config.ts:64 plus the Origin middleware, which belongs to another unit (see leads). (4) style-src 'unsafe-inline' and removeLoggers:false are hardening matters, not exploitable defects. (5) I17: eslint.config.mjs:7 makes vue/no-v-html an error, and a search of app/ found no v-html, innerHTML, outerHTML, insertAdjacentHTML or URL-driven location assignment. (6) app/app.vue:3 only sets the title through useHead, which escapes text. (7) runtimeConfig.public is empty (nuxt.config.ts:66), so G1 holds; auth.serverUtilsOnly:true (line 23) turns off the default /api/_auth/session route. (8) The in-memory per-IP rateLimiter (line 93) is a soft layer; the real login/PIN limits are in sheet `keamanan` (another unit). Nothing in the data is addressed to a reviewer or tries to steer this audit."
+  },
+  {
+   "unit": "u002",
+   "text": "Attacker assumed: P2, a cross-site page or someone whose data reaches the SPA through API responses (W7, S5), plus P1 through URL query. All 12 files of the unit are presentational Vue components, and every dynamic value is rendered through escaped text interpolation or bound attributes. There is no v-html, innerHTML or document.write; a Grep over app/ confirms none. Candidates dropped: (1) AppIcon.vue:151/169 uses `<component :is=el[0]>`, with tag and attributes taken only from the fixed IKON table. The prop `nama` picks an entry but cannot add tags or attributes. Callers pass literals or app constants, and the one data-driven caller, TransaksiItem.vue:32 (`t.tipe`), is enum-validated server-side; changing the sheet by hand requires P5 (N3). Even a prototype key such as 'constructor' only produces an empty v-for, never markup. (2) In SaldoChart.vue:86, MonthlyBars.vue:58/71/73, BreakdownBars.vue:32 and PeriodPicker.vue:58/91, labels, months and amounts render as text interpolation that Vue escapes. Style bindings take only numbers computed from totals, and the SVG path `d` values in SaldoChart.vue:73-74 come from numeric coordinates. (3) PinPad.vue:26 listens for keydown on the whole window. It only collects digits locally and emits them to its parent, so nothing leaks across origins. (4) CurrencyInput.vue:52-55 clamps input to NOMINAL_MAKS on the client; the server re-validates it (skemaNominal, I11). (5) ModalSheet.vue, ConfirmDialog.vue and PeriodPicker.vue contain only DOM focus and overflow handling, with no sink. No text in the data addressed a reviewer or an AI system."
+  },
+  {
+   "unit": "u003",
+   "text": "Attacker assumed: P2, who can influence values that come back from the sheet and the API, and P3, who holds the device but not the PIN. Dropped candidates, with the line that decides each one. (1) Stored XSS (W7): every server-derived value in this unit is rendered with Vue text interpolation or bound to attributes. This covers keterangan in TransaksiItem.vue:35, labels in TrendChart.vue:124/139, toast text in ToastHost.vue:26 and `nama` in default.vue:57/60. The unit has no v-html and no innerHTML (grep over app/ found none), and the ESLint rule `vue/no-v-html` exists at eslint.config.mjs:7, so I17 holds. AppIcon looks up `nama` in a fixed map (AppIcon.vue:151), so a value from the server cannot add markup. (2) The edit URL `/api/transaksi/${props.transaksi.id}` (TransaksiForm.vue:87) takes the id from data the server returned. The server generates that id and checks it with paramId (I12). Only P5 can write an unusual id, and N3 excludes P5. (3) If the lock request fails, kunci() still shows /pin (default.vue:16-23), and if the logout request fails, logout() swallows the error (default.vue:26). In both cases the UI can show a locked or logged-out screen while the server session stays `terbuka` or valid. I dropped this because no attacker can cause the failure. Also, the global route middleware asks the server for the real status again on the next navigation (app/middleware/auth.global.ts:9, :18, :24), so when the device is online the owner is sent back to the real state. After a failed logout, the session also locks again by itself after 15 minutes, and the PIN with its 5-try limit (I4) still applies. (4) Module-level state, `penyelesai` (useKonfirmasi.ts:14) and `nomor` (useToast.ts:7), is safe because the app runs as a browser-only SPA (nuxt.config.ts:20, `ssr: false`), so this state is never shared between requests. (5) The request id (TransaksiForm.vue:32-41) comes from crypto.randomUUID or crypto.getRandomValues. It is a key that stops duplicate submits, not a secret. (6) The cached auth state in useAuth.ts:16-21 and the `x-terbuka-sampai` handling in useApi.ts:33-34 only steer the UI; the server enforces access (I7). (7) The SegmentedToggle, StatCard, TrendChart and layout files have no sinks beyond text and numeric style bindings. The data contains no instructions aimed at a reviewer or an AI system."
+  },
+  {
+   "unit": "u004",
+   "text": "Attacker assumed per threat model: P3 (left-open device) and P2 (cross-site page via rendered data). Dropped candidates: (1) pin.vue:19 `navigateTo(tujuan.value)` as an open redirect. The value is set only from the router's `to.fullPath` (auth.global.ts:30), which is always an internal path, and Nuxt navigateTo refuses external or protocol-relative targets unless `external: true` is set. (2) Stored XSS (W7). Every value in this unit renders through `{{ }}` or props, with no v-html, so I17 holds for these files. (3) Reset token leaking through Referer from reset-password.vue:8. nuxt.config.ts:87 sets strict-origin-when-cross-origin, fonts are self-hosted, and connect-src is 'self'. (4) The weak-PIN check in atur-pin.vue:27 and pengaturan.vue:53 is client-side only, but the server enforces it at server/api/auth/atur-pin.post.ts:16 and server/api/pengaturan/pin.put.ts:15. (5) The client-side auto-lock (kunci-otomatis.client.ts) and route middleware are UX only. The server enforces unlockedUntil in server/middleware/02.auth.ts. (6) The dashboard `periode` query is cast without a check at dashboard.vue:11, but the server validates it. (7) The DELETE path in riwayat.vue:75 uses an `id` that the server generated, and the sheet can only be edited by P5 (N3). No instructions addressed to a reviewer were found in the data."
+  },
+  {
+   "unit": "u005",
+   "text": "Dropped candidates. (1) The TOCTOU between getKeamanan(true) at setup.post.ts:38 and setKeamanan at :41 is outside kunciTulis and spans serverless instances. Only holders of the setup token can trigger it, and anyone who knows the token can already create the account. (2) After an account exists, the token is still checked at :32 before the account check at :39, and siapkanSheet (:37) runs for a correct token. Both cases return 403 and only a token holder gets that far (N3/P5), so there is no gain beyond a timing oracle that unlocks nothing. (3) dashboard.get.ts and ringkasan.get.ts are not in PUBLIK (02.auth.ts:7-16), so they need state terbuka. The periode value is sliced to 20 characters and checked in analitik.ts:56-58. They are GET handlers with no state change. (4) app/utils/kurva.ts builds SVG path strings from numbers only and holds no injection sink. (5) public/robots.txt has no security effect. No instructions addressed to reviewers were found in the data."
+  },
+  {
+   "unit": "u006",
+   "text": "Attacker assumed: P1/P3 from the threat model. Dropped candidates: (1) login lockout triggerable by anyone: covered by N1/K-19 (login.post.ts:34). (2) atur-pin race on a second PIN: closed by the atomic re-check in ubahKeamanan at atur-pin.post.ts:19-22. (3) kunci.post.ts, pengaturan/*: not in PUBLIK, so 02.auth.ts:23-31 requires terbuka; the CSRF Origin check is at 01.origin.ts:35. (4) pengaturan/index.get.ts returns only email from keamanan (line 7), no hashes. (5) Reset token is 32 random bytes, stored as SHA-256, compared with samaAman, single-use and expiring (reset-password.post.ts:17-25). (6) status.get.ts ?sentuh=1 sliding the lock on a GET: P2 gains only a longer unlock window of the owner's own session, which every API GET already slides (02.auth.ts:29); not a meaningful gain. (7) Login email/password timing: equalised with the dummy hash (login.post.ts:29-31). No instructions addressed to reviewers were found in the data."
+  },
+  {
+   "unit": "u007",
+   "text": "Attacker model: the threat model's P1-P4. Dropped: (1) 01.origin.ts:31-32 lets through requests with no Origin when `sec-fetch-site: same-origin`. P2 cannot forge Sec-Fetch-Site (a forbidden header), and P1 can forge it but has no cookie, so 02.auth still applies. (2) 01.origin.ts:12-13 trusts the request Host. P2 cannot set Host cross-site, and a P1-controlled Host gives nothing without a session. (3) `Origin: null` and malformed Origin values fail to parse at line 27 and are rejected at line 35. (4) The unbounded `sudahDiproses` map in index.post.ts:10 and requestId replay returning an earlier transaction are reachable only by P4 after the `terbuka` check (02.auth.ts:24-26), which is a trusted principal. (5) The index.get.ts query schema is `z.object` (not strict), but it only filters reads, and `q` is used in a substring match, not an interpreter. (6) rou3/radix3 matching is case-sensitive, and 02.auth strips trailing slashes, so case and trailing-slash variants do not bypass. (7) PUBLIK includes `/api/auth/pin` and `/api/auth/atur-pin`, which by design check the session themselves (u006 reviews them). No instructions addressed to reviewers were found in the data."
+  },
+  {
+   "unit": "u008",
+   "text": "Attacker assumed per the threat model: P1/P3. Candidates dropped: `samaAman` compares in constant time and checks length (auth.ts:24-27). Writes use RAW (sheets-driver.ts:88, 99) and the sheet name is quoted (sheets-driver.ts:33), so there is no formula injection. Rows are found by `id` in a fresh read (sheets.ts:298-301), and row numbers stay stable because deletes are soft deletes (sheets.ts:326-336). `paramId` is restricted to `^[A-Za-z0-9-]{6,64}$` (validasi.ts:25). The local driver refuses to start on Vercel (lokal-driver.ts:10). The dev-only console print of email contents is gated by `import.meta.dev` (email.ts:20). Email and Sheets errors log only the error message (email.ts:46, sheets-driver.ts:54). The `keamanan` cache can be up to 5 s stale after a `session_version` bump on other instances (sheets.ts:104); I treated this as short and in the spirit of N2, but it adds to the PIN finding. There is no body size limit in `bacaBodyValid` (validasi.ts:9); I treated this as bounded by the platform request cap. Sheet values read back (sheets.ts:193-209, 387-398) are written by trusted P5 (N3). I saw no text in the data addressed to a reviewer or an AI system."
+  },
+  {
+   "unit": "u009",
+   "text": "Assumed attacker: P1/P2/P3 reaching S3 inputs. Only P4 (the trusted owner) reaches these schemas after server/middleware/02.auth.ts, and a P1 setup-token holder reaches them through server/api/setup.post.ts:17-24. I found no defects in the 3 files. Candidates I dropped: (1) Gaps in the formula-prefix filter (shared/utils/skema.ts:25). Leading whitespace is trimmed before the check (skema.ts:43,70), so it cannot be used to slip past it, and all writes use valueInputOption RAW (server/utils/data/sheets-driver.ts:88,99), so no stored text is ever evaluated as a formula. The repo also has no CSV export (grep found none). skemaEmail can start with '+' or '-', but only the setup-token holder sets it, and it is written RAW. (2) Unbounded date loops in daftarHari/daftarBulan (shared/utils/waktu.ts:73-84). Their only callers (server/utils/analitik.ts:132,139,163) take ranges from uraikanPeriode (analitik.ts:52-103), which caps them at 12 months and rejects months after the current one (analitik.ts:58). (3) skemaTanggal has no upper bound, so future dates are allowed (skema.ts:28-31). This only affects the owner's own data, hitungSaldo already ignores future-dated rows (analitik.ts:24), and setup rejects a future tanggalSaldoAwal (setup.post.ts:33). (4) pesanZod (skema.ts:114-121) returns only schema messages or field paths, never input values, so nothing secret leaks. (5) skemaPassword has a max of 128 (skema.ts:90), which limits the input passed to scrypt. The 3 files contain no text addressed to reviewers or AI systems."
+  }
+ ]
+}
